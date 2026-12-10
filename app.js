@@ -3,6 +3,45 @@
 
   var prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  /* ========== WEBSITE LOADING ANIMATION (SNAPPY, INTERRUPTIBLE) ========== */
+  (function initLoader() {
+    var loader = document.getElementById('loader');
+    var dismissed = false;
+
+    function finishLoad() {
+      if (dismissed) return;
+      dismissed = true;
+      if (loader) loader.classList.add('hidden');
+      document.body.classList.add('loaded');
+    }
+
+    if (prefersReducedMotion || !loader) {
+      finishLoad();
+      return;
+    }
+
+    var minShowMs = 680;
+    var startTime = Date.now();
+
+    function scheduleDismiss() {
+      var elapsed = Date.now() - startTime;
+      var wait = Math.max(0, minShowMs - elapsed);
+      setTimeout(finishLoad, wait);
+    }
+
+    if (document.readyState === 'complete') {
+      scheduleDismiss();
+    } else {
+      window.addEventListener('load', scheduleDismiss, { once: true });
+      setTimeout(finishLoad, 1100);
+    }
+
+    loader.addEventListener('click', finishLoad);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !dismissed) finishLoad();
+    });
+  })();
+
   /* ========== THEME ========== */
   var themeBtn = document.getElementById('theme-btn');
   var root = document.documentElement;
@@ -265,6 +304,25 @@
     }
   }
 
+  /* ========== 3D PERSPECTIVE TILT ON CARDS (SOLID DRAWING) ========== */
+  if (!prefersReducedMotion && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    document.querySelectorAll('.proj-card, .cert-card, .stat-card').forEach(function (card) {
+      card.addEventListener('mousemove', function (e) {
+        var rect = card.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var px = (e.clientX - rect.left) / rect.width - 0.5;
+        var py = (e.clientY - rect.top) / rect.height - 0.5;
+        var maxTilt = 4.5;
+        card.style.setProperty('--ry', (px * maxTilt * 2).toFixed(2) + 'deg');
+        card.style.setProperty('--rx', (-py * maxTilt * 2).toFixed(2) + 'deg');
+      }, { passive: true });
+      card.addEventListener('mouseleave', function () {
+        card.style.setProperty('--ry', '0deg');
+        card.style.setProperty('--rx', '0deg');
+      });
+    });
+  }
+
   /* ========== PROJECT CATEGORY FILTER ========== */
   var filterBtns = document.querySelectorAll('.proj-filter-btn');
   var projectCards = document.querySelectorAll('.proj-card[data-cat]');
@@ -276,9 +334,15 @@
           b.classList.toggle('active', b === btn);
           b.setAttribute('aria-pressed', String(b === btn));
         });
+        var visibleIdx = 0;
         projectCards.forEach(function (card) {
           var show = cat === 'all' || card.getAttribute('data-cat') === cat;
           card.classList.toggle('proj-hidden', !show);
+          if (show) {
+            card.style.setProperty('--delay', (Math.min(visibleIdx, 5) * 40) + 'ms');
+            card.classList.add('revealed');
+            visibleIdx++;
+          }
         });
         computeBounds();
       });
@@ -410,13 +474,35 @@
     tsTrack.addEventListener('mouseleave', startAuto);
 
     var touchStartX = 0;
+    var currentOffsetPx = 0;
     tsTrack.addEventListener('touchstart', function (e) {
       touchStartX = e.changedTouches[0].screenX;
+      currentOffsetPx = 0;
+      tsTrack.classList.add('dragging');
       stopAuto();
     }, { passive: true });
+    tsTrack.addEventListener('touchmove', function (e) {
+      var drag = e.changedTouches[0].screenX - touchStartX;
+      var width = tsTrack.clientWidth || 320;
+      var atStartEdge = idx === 0 && drag > 0;
+      var atEndEdge = idx === total - 1 && drag < 0;
+      if (atStartEdge || atEndEdge) {
+        var absDrag = Math.abs(drag);
+        var damped = (1 - 1 / (absDrag * 0.55 / width + 1)) * width * 0.35;
+        currentOffsetPx = drag > 0 ? damped : -damped;
+      } else {
+        currentOffsetPx = drag;
+      }
+      tsTrack.style.transform = 'translateX(calc(-' + (idx * 100) + '% + ' + currentOffsetPx.toFixed(1) + 'px))';
+    }, { passive: true });
     tsTrack.addEventListener('touchend', function (e) {
+      tsTrack.classList.remove('dragging');
       var diff = touchStartX - e.changedTouches[0].screenX;
-      if (Math.abs(diff) > 50) goSlide(idx + (diff > 0 ? 1 : -1));
+      if (Math.abs(diff) > 50) {
+        goSlide(idx + (diff > 0 ? 1 : -1));
+      } else {
+        goSlide(idx);
+      }
       startAuto();
     }, { passive: true });
   }
@@ -597,7 +683,15 @@
 
     function setErr(inp, errId, msg) {
       var errEl = document.getElementById(errId);
-      if (inp) inp.classList.add('error');
+      if (inp) {
+        inp.classList.add('error');
+        var wrap = inp.closest('.input-wrap');
+        if (wrap && !prefersReducedMotion) {
+          wrap.classList.remove('shake');
+          void wrap.offsetWidth;
+          wrap.classList.add('shake');
+        }
+      }
       if (errEl) errEl.textContent = msg;
     }
     function clearErr(inp, errId) {
