@@ -24,20 +24,10 @@
     var startTime = 0;
     var audioStarted = false;
 
-    function updateSoundUI(state) {
-      if (!soundBtn || !soundTxt) return;
-      soundBtn.classList.remove('needs-gesture', 'sound-on');
-      if (state === 'playing') {
-        soundBtn.classList.add('sound-on');
-        soundTxt.textContent = 'Sound On (Click to Mute)';
-      } else if (state === 'blocked') {
-        soundBtn.classList.add('needs-gesture');
-        soundTxt.textContent = 'Tap anywhere for Atomic Breath Sound';
-      } else if (state === 'muted') {
-        soundTxt.textContent = 'Sound Muted (Click to Unmute)';
-      } else {
-        soundTxt.textContent = 'Atomic Breath Sound Ready';
-      }
+    function showStopButton(visible) {
+      if (!soundBtn) return;
+      soundBtn.classList.toggle('hidden', !visible);
+      if (soundTxt && visible) soundTxt.textContent = 'Tap to Stop Sound';
     }
 
     function clearAll() {
@@ -123,19 +113,22 @@
               else audioEl.addEventListener('loadedmetadata', syncSeek, { once: true });
             }
             audioStarted = true;
-            updateSoundUI('playing');
+            showStopButton(true);
           }).catch(function () {
-            /* Browser blocked unmuted autoplay until first user gesture */
+            /* Browser blocked unmuted autoplay: start muted in sync and unmute silently on first interaction */
             audioStarted = false;
-            updateSoundUI('blocked');
+            try {
+              audioEl.muted = true;
+              audioEl.play().catch(function () { /* noop */ });
+            } catch (e) { /* noop */ }
+            showStopButton(true);
           });
         } else {
           audioStarted = true;
-          updateSoundUI('playing');
+          showStopButton(true);
         }
       } catch (e) {
         audioStarted = false;
-        updateSoundUI('blocked');
       }
     }
 
@@ -226,6 +219,7 @@
       replayBtn.addEventListener('click', function () {
         if (prefersReducedMotion) return;
         userMuted = false;
+        showStopButton(true);
         runSequence(true);
       });
     }
@@ -234,19 +228,13 @@
       soundBtn.addEventListener('click', function (e) {
         e.stopPropagation();
         if (dismissed) return;
-        if (audioStarted && !userMuted) {
-          userMuted = true;
-          stopAudioNow();
-          updateSoundUI('muted');
-        } else {
-          userMuted = false;
-          var elapsedSec = (performance.now() - startTime) / 1000;
-          if (elapsedSec < 12.6) startAudioPlayback(elapsedSec);
-        }
+        userMuted = true;
+        stopAudioNow();
+        showStopButton(false);
       });
     }
 
-    /* If browser blocked initial autoplay, unlock & sync MP3 on first valid user gesture */
+    /* If browser blocked unmuted autoplay, unmute & sync MP3 silently on first interaction */
     function unlockAudioOnGesture() {
       if (dismissed || audioStarted || userMuted) return;
       var elapsedSec = (performance.now() - startTime) / 1000;
