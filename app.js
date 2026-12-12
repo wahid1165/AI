@@ -10,16 +10,35 @@
     var pctEl = document.getElementById('gz-pct');
     var statusEl = document.getElementById('gz-status');
     var audioEl = document.getElementById('gz-audio');
+    var soundBtn = document.getElementById('gz-sound-btn');
+    var soundTxt = document.getElementById('gz-sound-txt');
     var replayBtn = document.getElementById('sb-dock-replay');
 
     var TOTAL_DURATION_MS = 13000;
     var FADE_START_MS = 12650;
     var dismissed = false;
+    var userMuted = false;
     var timers = [];
     var nukeCleanupTimer = null;
     var rafId = null;
     var startTime = 0;
     var audioStarted = false;
+
+    function updateSoundUI(state) {
+      if (!soundBtn || !soundTxt) return;
+      soundBtn.classList.remove('needs-gesture', 'sound-on');
+      if (state === 'playing') {
+        soundBtn.classList.add('sound-on');
+        soundTxt.textContent = 'Sound On (Click to Mute)';
+      } else if (state === 'blocked') {
+        soundBtn.classList.add('needs-gesture');
+        soundTxt.textContent = 'Tap anywhere for Atomic Breath Sound';
+      } else if (state === 'muted') {
+        soundTxt.textContent = 'Sound Muted (Click to Unmute)';
+      } else {
+        soundTxt.textContent = 'Atomic Breath Sound Ready';
+      }
+    }
 
     function clearAll() {
       for (var i = 0; i < timers.length; i++) clearTimeout(timers[i]);
@@ -81,28 +100,42 @@
     }
 
     function startAudioPlayback(syncOffsetSec) {
-      if (!audioEl || dismissed) return;
+      if (!audioEl || dismissed || userMuted) return;
       try {
         var offset = typeof syncOffsetSec === 'number' ? Math.max(0, Math.min(12.6, syncOffsetSec)) : 0;
-        audioEl.currentTime = offset;
+        audioEl.muted = false;
         audioEl.volume = 1;
+        if (audioEl.readyState >= 1) {
+          try { audioEl.currentTime = offset; } catch (e) { /* seek deferred */ }
+        }
         var p = audioEl.play();
         if (p && typeof p.then === 'function') {
           p.then(function () {
-            if (dismissed) {
+            if (dismissed || userMuted) {
               stopAudioNow();
               return;
             }
+            if (offset > 0.25 && Math.abs((audioEl.currentTime || 0) - offset) > 0.4) {
+              var syncSeek = function () {
+                try { audioEl.currentTime = offset; } catch (e) { /* noop */ }
+              };
+              if (audioEl.readyState >= 1) syncSeek();
+              else audioEl.addEventListener('loadedmetadata', syncSeek, { once: true });
+            }
             audioStarted = true;
+            updateSoundUI('playing');
           }).catch(function () {
             /* Browser blocked unmuted autoplay until first user gesture */
             audioStarted = false;
+            updateSoundUI('blocked');
           });
         } else {
           audioStarted = true;
+          updateSoundUI('playing');
         }
       } catch (e) {
         audioStarted = false;
+        updateSoundUI('blocked');
       }
     }
 
@@ -192,19 +225,37 @@
     if (replayBtn) {
       replayBtn.addEventListener('click', function () {
         if (prefersReducedMotion) return;
+        userMuted = false;
         runSequence(true);
       });
     }
 
-    /* If browser blocked initial autoplay, unlock & sync MP3 to exact current loader timestamp on first gesture */
+    if (soundBtn) {
+      soundBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (dismissed) return;
+        if (audioStarted && !userMuted) {
+          userMuted = true;
+          stopAudioNow();
+          updateSoundUI('muted');
+        } else {
+          userMuted = false;
+          var elapsedSec = (performance.now() - startTime) / 1000;
+          if (elapsedSec < 12.6) startAudioPlayback(elapsedSec);
+        }
+      });
+    }
+
+    /* If browser blocked initial autoplay, unlock & sync MP3 on first valid user gesture */
     function unlockAudioOnGesture() {
-      if (dismissed || audioStarted) return;
+      if (dismissed || audioStarted || userMuted) return;
       var elapsedSec = (performance.now() - startTime) / 1000;
       if (elapsedSec < 12.6) {
         startAudioPlayback(elapsedSec);
       }
     }
-    window.addEventListener('pointerdown', unlockAudioOnGesture, { passive: true });
+    window.addEventListener('click', unlockAudioOnGesture, { passive: true });
+    window.addEventListener('touchend', unlockAudioOnGesture, { passive: true });
     window.addEventListener('keydown', unlockAudioOnGesture, { passive: true });
 
     if (prefersReducedMotion || !loader) {
