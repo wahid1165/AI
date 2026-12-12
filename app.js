@@ -95,8 +95,16 @@
         var offset = typeof syncOffsetSec === 'number' ? Math.max(0, Math.min(12.6, syncOffsetSec)) : 0;
         audioEl.muted = false;
         audioEl.volume = 1;
-        if (audioEl.readyState >= 1) {
+        /* If muted sync playback is already running cleanly, unmuting keeps exact sync without re-seeking */
+        if (!audioEl.paused && audioEl.currentTime > 0.05 && Math.abs(audioEl.currentTime - offset) < 0.6) {
+          audioStarted = true;
+          showStopButton(true);
+          return;
+        }
+        if (offset > 0.25 && audioEl.readyState >= 1) {
           try { audioEl.currentTime = offset; } catch (e) { /* seek deferred */ }
+        } else if (offset === 0 && audioEl.currentTime > 0.5 && audioEl.readyState >= 1) {
+          try { audioEl.currentTime = 0; } catch (e) { /* noop */ }
         }
         var p = audioEl.play();
         if (p && typeof p.then === 'function') {
@@ -105,7 +113,7 @@
               stopAudioNow();
               return;
             }
-            if (offset > 0.25 && Math.abs((audioEl.currentTime || 0) - offset) > 0.4) {
+            if (offset > 0.25 && Math.abs((audioEl.currentTime || 0) - offset) > 0.45) {
               var syncSeek = function () {
                 try { audioEl.currentTime = offset; } catch (e) { /* noop */ }
               };
@@ -115,7 +123,7 @@
             audioStarted = true;
             showStopButton(true);
           }).catch(function () {
-            /* Browser blocked unmuted autoplay: start muted in sync and unmute silently on first interaction */
+            /* Browser autoplay policy blocked unmuted audio: keep muted playback synced until first gesture */
             audioStarted = false;
             try {
               audioEl.muted = true;
@@ -242,6 +250,7 @@
         startAudioPlayback(elapsedSec);
       }
     }
+    window.addEventListener('mousedown', unlockAudioOnGesture, { passive: true });
     window.addEventListener('click', unlockAudioOnGesture, { passive: true });
     window.addEventListener('touchend', unlockAudioOnGesture, { passive: true });
     window.addEventListener('keydown', unlockAudioOnGesture, { passive: true });
